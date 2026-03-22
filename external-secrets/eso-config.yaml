@@ -1,0 +1,122 @@
+# ============================================================
+# External Secrets Operator (ESO) Configuration
+# AWS Secrets Manager Integration
+# Author: Hari Krishna S | Senior DevOps Engineer
+# ============================================================
+
+# ─────────────────────────────────────────────────────────────
+# ClusterSecretStore - AWS Secrets Manager
+# ─────────────────────────────────────────────────────────────
+apiVersion: external-secrets.io/v1beta1
+kind: ClusterSecretStore
+metadata:
+  name: aws-secrets-manager
+spec:
+  provider:
+    aws:
+      service: SecretsManager
+      region: us-east-1
+      auth:
+        jwt:
+          serviceAccountRef:
+            name: external-secrets-sa
+            namespace: external-secrets
+---
+
+# ─────────────────────────────────────────────────────────────
+# ExternalSecret - Database Credentials
+# ─────────────────────────────────────────────────────────────
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: database-credentials
+  namespace: production
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: aws-secrets-manager
+    kind: ClusterSecretStore
+  target:
+    name: database-credentials
+    creationPolicy: Owner
+    template:
+      type: Opaque
+      data:
+        DB_HOST: "{{ .host }}"
+        DB_PORT: "{{ .port }}"
+        DB_NAME: "{{ .dbname }}"
+        DB_USER: "{{ .username }}"
+        DB_PASSWORD: "{{ .password }}"
+        DATABASE_URL: >-
+          postgresql://{{ .username }}:{{ .password }}@{{ .host }}:{{ .port }}/{{ .dbname }}
+  data:
+    - secretKey: host
+      remoteRef:
+        key: prod/healthcare/database
+        property: host
+    - secretKey: port
+      remoteRef:
+        key: prod/healthcare/database
+        property: port
+    - secretKey: dbname
+      remoteRef:
+        key: prod/healthcare/database
+        property: dbname
+    - secretKey: username
+      remoteRef:
+        key: prod/healthcare/database
+        property: username
+    - secretKey: password
+      remoteRef:
+        key: prod/healthcare/database
+        property: password
+---
+
+# ─────────────────────────────────────────────────────────────
+# ExternalSecret - API Keys
+# ─────────────────────────────────────────────────────────────
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: api-credentials
+  namespace: production
+spec:
+  refreshInterval: 30m
+  secretStoreRef:
+    name: aws-secrets-manager
+    kind: ClusterSecretStore
+  target:
+    name: api-credentials
+    creationPolicy: Owner
+  dataFrom:
+    - extract:
+        key: prod/healthcare/api-keys
+---
+
+# ─────────────────────────────────────────────────────────────
+# ExternalSecret - TLS Certificates
+# ─────────────────────────────────────────────────────────────
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: tls-certificates
+  namespace: production
+spec:
+  refreshInterval: 24h
+  secretStoreRef:
+    name: aws-secrets-manager
+    kind: ClusterSecretStore
+  target:
+    name: tls-certificates
+    creationPolicy: Owner
+    template:
+      type: kubernetes.io/tls
+  data:
+    - secretKey: tls.crt
+      remoteRef:
+        key: prod/healthcare/tls
+        property: certificate
+    - secretKey: tls.key
+      remoteRef:
+        key: prod/healthcare/tls
+        property: private_key

@@ -1,0 +1,223 @@
+# ============================================================
+# Kyverno Security Policies
+# Author: Hari Krishna S | Senior DevOps Engineer
+# ============================================================
+
+# ─────────────────────────────────────────────────────────────
+# Policy 1: Block latest image tag
+# ─────────────────────────────────────────────────────────────
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-latest-tag
+  annotations:
+    policies.kyverno.io/title: Disallow Latest Tag
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >
+      The :latest tag is mutable and can lead to unexpected errors
+      if the image changes. Require all images to use specific tags.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-image-tag
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      validate:
+        message: >
+          An image tag is required and :latest is not allowed.
+          Use a specific version tag.
+        pattern:
+          spec:
+            containers:
+              - image: "*:*"
+            initContainers:
+              - image: "*:*"
+---
+
+# ─────────────────────────────────────────────────────────────
+# Policy 2: Require resource limits
+# ─────────────────────────────────────────────────────────────
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-resource-limits
+  annotations:
+    policies.kyverno.io/title: Require Resource Limits
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >
+      Resource limits should be specified to prevent resource
+      exhaustion attacks and ensure fair scheduling.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: validate-resources
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces:
+                - production
+                - staging
+      validate:
+        message: >
+          CPU and memory limits are required for all containers.
+        pattern:
+          spec:
+            containers:
+              - resources:
+                  limits:
+                    cpu: "?*"
+                    memory: "?*"
+                  requests:
+                    cpu: "?*"
+                    memory: "?*"
+---
+
+# ─────────────────────────────────────────────────────────────
+# Policy 3: Disallow root user
+# ─────────────────────────────────────────────────────────────
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-root-user
+  annotations:
+    policies.kyverno.io/title: Disallow Root User
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >
+      Running containers as root is a security risk.
+      All containers must run as non-root user.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: check-runasnonroot
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      validate:
+        message: >
+          Containers must not run as root.
+          Set runAsNonRoot: true or runAsUser > 0.
+        pattern:
+          spec:
+            securityContext:
+              runAsNonRoot: true
+            containers:
+              - securityContext:
+                  runAsNonRoot: true
+                  allowPrivilegeEscalation: false
+---
+
+# ─────────────────────────────────────────────────────────────
+# Policy 4: Disallow privileged containers
+# ─────────────────────────────────────────────────────────────
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-privileged-containers
+  annotations:
+    policies.kyverno.io/title: Disallow Privileged Containers
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: critical
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: privileged-containers
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      validate:
+        message: >
+          Privileged mode is disallowed.
+          Remove privileged: true from securityContext.
+        pattern:
+          spec:
+            containers:
+              - =(securityContext):
+                  =(privileged): false
+---
+
+# ─────────────────────────────────────────────────────────────
+# Policy 5: Require team labels
+# ─────────────────────────────────────────────────────────────
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-team-labels
+  annotations:
+    policies.kyverno.io/title: Require Team Labels
+    policies.kyverno.io/category: Workload Management
+    policies.kyverno.io/severity: low
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: check-team-label
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - DaemonSet
+      validate:
+        message: >
+          The label 'team' is required on all workloads.
+          Add: labels: team: your-team-name
+        pattern:
+          metadata:
+            labels:
+              team: "?*"
+              environment: "?*"
+              app: "?*"
+---
+
+# ─────────────────────────────────────────────────────────────
+# Policy 6: Mutate - Add default security context
+# ─────────────────────────────────────────────────────────────
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: add-default-securitycontext
+  annotations:
+    policies.kyverno.io/title: Add Default Security Context
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/description: >
+      Automatically add secure defaults to pods that
+      don't explicitly set security contexts.
+spec:
+  rules:
+    - name: add-security-context
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces:
+                - production
+      mutate:
+        patchStrategicMerge:
+          spec:
+            +(securityContext):
+              +(runAsNonRoot): true
+              +(runAsUser): 1000
+              +(fsGroup): 1000
+              +(seccompProfile):
+                type: RuntimeDefault
+            containers:
+              - (name): "*"
+                +(securityContext):
+                  +(allowPrivilegeEscalation): false
+                  +(readOnlyRootFilesystem): true
+                  +(capabilities):
+                    drop:
+                      - ALL
